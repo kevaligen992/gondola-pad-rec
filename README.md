@@ -37,7 +37,7 @@ PYTHONPATH=src python3 -m gondola_pad_rec serve --host 127.0.0.1 --port 18558 --
 3. `slope_sentinel`：识别结冰卡阻与张力传感器失效分片并降权隔离，同时保留高坡度、强横风、低温结冰等真实雪季长尾索道工况。
 4. `cable_reduce`：多索道站分片确定性归约，采用规范排序、双分量补偿精确累加与锚点平移二阶矩归约，保证单条、微批、合批、乱序与不均分片五态数值严格一致。
 5. `liner_scorer`：规则代次锁定的衬垫精排模型，提供稳定化得分计算、微批梯度累积与边界统一裁剪步进、换版强制清零隔离及确定性并列打破。
-6. `lift_ledger`：基于 SQLite WAL 的检查点账本，提供规则版本登记、批次摘要幂等去重、乐观锁版本冲突拦截与迟到索道站分片撤回回滚。
+6. `lift_ledger`：基于 SQLite WAL 的检查点账本，提供规则版本登记、批次摘要幂等去重与同号异数据拒收、乐观锁版本冲突拦截、请求信封持久化、分片撤回墓碑与全量重建、两阶段复核工单及重启恢复对账。
 7. `clamp_replay`：批前/批后排序一致性对账、五态等价对拍验证器以及线性复杂度吞吐、P95 时延与内存峰值基准。
 
 ## HTTP 接口一览
@@ -46,12 +46,15 @@ PYTHONPATH=src python3 -m gondola_pad_rec serve --host 127.0.0.1 --port 18558 --
 
 - `GET /healthz`：服务探活与账本状态检查
 - `GET /routes`：列出当前注册的全部业务路由
-- `POST /ropeway/liners/rank`：提交索道工况与候选衬垫微批，返回排序结果、归约摘要与账本回执
-- `GET /ropeway/ledger`：查询当前规则版本、最新精排权重检查点及已提交批次清单
-- `POST /ropeway/shards/retract`：撤回指定迟到或复检异常索道站分片并回滚至上一安全检查点
+- `POST /ropeway/liners/rank`：提交索道工况与候选衬垫微批，返回排序结果、归约摘要与账本回执；同号换数据返回 `409 idempotency_conflict`，原样重试返回原回执且不重复入账
+- `GET /ropeway/ledger`：查询当前规则版本、最新精排权重检查点、已提交批次、分片墓碑与复核工单
+- `GET /ropeway/board`：查询当前生效榜版本（revision、权重、已撤分片与待复核工单）
+- `POST /ropeway/board/query`：按当前生效权重只读查榜，不提交、不推进权重（复核期间班组仍可查榜）
+- `POST /ropeway/shards/retract`：确认撤回指定异常索道站分片；以持久化墓碑 + 全量确定性重建发布新榜，同批正常站与后续批次贡献保留，接连撤回不复活已撤数据
+- `POST /ropeway/shards/retract/requests` / `confirm` / `cancel`：两阶段复核工作流（pending 期间旧榜继续服务，confirm 后重建换榜）；`GET /ropeway/shards/retract/requests` 与 `GET /ropeway/retractions` 列工单
 - `POST /ropeway/rules`：注册或切换安全匹配规则代次并触发权重基线初始化
 
-详细架构与数据契约见 `docs/DESIGN.md` 与 `docs/SPEC.md`。
+撤回重建与恢复语义、新榜生效时点及数据契约详见 [docs/SPEC.md](docs/SPEC.md) 第 3 节与 [docs/DESIGN.md](docs/DESIGN.md) 3.3。
 
 ## 可选容器化部署
 

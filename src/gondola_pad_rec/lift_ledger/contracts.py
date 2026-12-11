@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Any
 
 from gondola_pad_rec.liner_scorer.contracts import LinerModelWeights
 
@@ -11,6 +12,14 @@ class RevisionConflictError(RuntimeError):
 
 class ShardRetractionError(ValueError):
     """Raised when retracting a nonexistent or already-retracted station shard."""
+
+
+class IdempotencyConflictError(ValueError):
+    """Raised when a reused batch/idempotency number carries different request data."""
+
+
+class RetractionRequestError(ValueError):
+    """Raised when a retraction review request is unknown or not in a decidable state."""
 
 
 @dataclass(frozen=True)
@@ -77,3 +86,31 @@ class ShardCommitRecord:
     after_revision: int
     retracted: bool
     retract_reason: str | None = None
+
+
+@dataclass(frozen=True)
+class RetractionRequestRecord:
+    """Two-phase review record for a station shard withdrawal (pending -> confirmed/cancelled)."""
+
+    request_id: str
+    shard_id: str
+    batch_id: str
+    station_id: str
+    rule_gen: str
+    reason: str
+    status: str  # "pending" | "confirmed" | "cancelled"
+    created_at: int
+    decided_at: int | None = None
+    decision_note: str | None = None
+
+
+@dataclass(frozen=True)
+class ReplayBatch:
+    """One persisted batch envelope that can be deterministically replayed for rebuild."""
+
+    revision: int
+    batch_id: str
+    idempotency_key: str
+    rule_gen: str
+    apply_update: bool
+    request: dict[str, Any] = field(default_factory=dict)

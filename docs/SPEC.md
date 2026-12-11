@@ -83,16 +83,45 @@
 ```
 响应体返回 `ranked_liners`、`reduction_summary`、`sentinel_report`、`checkpoint` 与 `idempotent_replay` 标志；乐观锁冲突返回 `409 Conflict`。
 
+**幂等号守卫**：`idempotency_key`（缺省取 `batch_id`）与 `batch_id` 均为去重身份。请求的业务内容（规则代次、时间窗、微批宽度、`apply_update`、`pad_to_width` 与全部 records 的规范指纹）在首次入账时持久化。
+- 同一身份号 + 完全相同的请求：不重复入账、不推进 revision，直接返回首次回执的完整响应体（含原 `checkpoint.revision`）。
+- 同一身份号或同一 `batch_id` 但业务指纹不同（“同号换数据”）：在事务内拒收，返回 `409 {"error":"idempotency_conflict"}`，不写入任何检查点或回执。
+- 每次 rank 请求的完整可重放信封（原始 records 与处理选项）存入 `batch_request_payloads`，供撤回后的确定性重建。
+
 ### `GET /ropeway/ledger`
-返回已注册规则代次列表、当前检查点快照、历史批次与分片提交记录。
+返回已注册规则代次列表、当前检查点快照、历史批次与分片提交记录，以及 `retraction_requests` 复核工单列表。
+
+### `GET /ropeway/board`
+返回当前**生效榜版本**：激活规则代次、`effective_revision`、发布时间、当前权重、`step_count`、全部持久化撤回墓碑 `excluded_shards` 与待复核工单数量。
+
+### `POST /ropeway/board/query`
+请求体与 `/ropeway/liners/rank` 相同，但只按当前生效检查点权重做只读排序，返回 `ranked_liners` 与 `effective_revision`，**不**入账、不推进权重；复核期间班组可用它持续查榜。
 
 ### `POST /ropeway/shards/retract`
 请求体：`{"shard_id": "ST-NORTH-02#BATCH-01", "reason": "late_sensor_recheck"}`。
-原子回滚对应分片带来的检查点变更，返回 `200 OK` 及恢复后的检查点状态；重复撤回或不存在分片返回 `404` / `409`。
+
+这是**已确认撤回**入口，语义为墓碑驱动的全量重建，而非回滚到某个历史检查点：
+1. 校验分片存在且未撤回（未知 → `404`，重复撤回 → `409`）；
+2. 将该 `(batch_id, station_id)` 加入持久化墓碑集（`shard_commits.retracted=1`，SQLite WAL 落盘）；
+3. 从规则代次 revision 0 基线开始，按提交顺序重放该代次全部已持久化批次，逐批剔除所有已墓碑分片的 records，执行与首次入账完全相同的接入→哨兵→缩放→归约→梯度累积→逻辑步；
+4. 在**单个事务**内写入新的单调 `revision` 重建检查点（`batch_id=RETRACT:<shard_id>`）并提交；流水线在同一把操作锁内把内存引擎切换到该检查点。
+
+因此撤回生效后，权重与推荐榜与“该误报分片从未上报”的反事实世界严格一致（同批正常站与所有后续批次的贡献全部保留）；接连撤回时墓碑集累积，每次都基于全部留存历史重建，已撤数据不会经旧检查点复活。响应 `200` 含 `retracted`、`restored_checkpoint`（新重建快照）、`effective.effective_revision/timing` 与 `rebuild.excluded_shards/replayed_batches`。
+
+**新榜生效时点**：重建检查点事务提交、且流水线引擎切换完成的临界区结束时立即生效（同步、原子、无异步发布窗口）；在此之前 `/healthz`、`GET /ropeway/board` 与 `/ropeway/board/query` 仍返回旧生效版本。
+
+### 两阶段复核工作流（复核期查榜 / 确认后换榜）
+- `POST /ropeway/shards/retract/requests`（别名 `.../retract/request`，或在 `/ropeway/shards/retract` 上带 `"review": true` / `"action": "request"`）：创建 `pending` 复核工单（`retraction_requests` 表持久化）。**不**置墓碑、**不**改权重、**不**换榜；返回 `request_id` 与当前 `effective_revision`，班组在复核期间继续查询旧榜。同一分片重复申请返回同一 pending 工单。
+- `POST /ropeway/shards/retract/confirm`：体为 `{"request_id": "RR-..."}` 或 `{"shard_id": "..."}`；校验工单为 `pending`（未知 → `404`，已决定 → `409`），随后执行上述同一重建发布流程，并在同一事务把工单置为 `confirmed`。确认完成后受影响推荐立即不再出现于新榜。
+- `POST /ropeway/shards/retract/cancel`：体为 `{"request_id": "RR-...", "note": "..."}`；工单置 `cancelled`，分片保持已提交、榜单不变。
+- `GET /ropeway/shards/retract/requests?status=pending|confirmed|cancelled` 与 `GET /ropeway/retractions`：列出复核工单。
+- 直接调用 `POST /ropeway/shards/retract` 撤回某分片时，若该分片存在 pending 工单，会在同一事务内自动确认该工单。
+
+中断恢复（以同一 SQLite 文件重启进程）或规则代次切换/切回后，流水线启动与换版时都会按“持久化批次 + 墓碑集”重放对账：若最新检查点与重建结果漂移超过 `1e-12`，追加 `RECOVERY-REBUILD:<gen>` 修复检查点；已撤记录在任何恢复/换版路径下都不能重新入榜。
 
 ### `POST /ropeway/rules`
 请求体：`{"rule_gen": "RG-2026.05", "feature_dim": 8, "initial_weights": [...], "activate": true}`。
-注册新安全规则代次，若 `activate=true` 则切换激活代次并清空历史累积梯度。
+注册新安全规则代次，若 `activate=true` 则切换激活代次并清空历史累积梯度；缩放 profile 同步持久化，切回历史代次时按其墓碑集重建权重。
 
 ## 4. 二期契约预留说明
 

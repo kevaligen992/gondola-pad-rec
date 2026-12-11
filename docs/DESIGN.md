@@ -43,7 +43,9 @@ grip_manifest (Layer 0: 接入、时间窗裁剪、空吊厢掩码、规范键�
 `liner_scorer` 将梯度计算拆分为「微批无损累积」与「逻辑批边界提交」两阶段：每个微批仅向补偿缓冲器写入带权未归一化梯度与有效总权重，不在微批中间提前做学习率缩放或范数裁剪；待全部微批归约完毕后，按总有效权重归一化、叠加 L2 正则项并做一次全局 L2 范数裁剪，从而保证单条、微批、合批、乱序与多分片五种运行形态产生一致的更新权重与候选排序。
 
 ### 3.3 规则代次隔离与 SQLite WAL 账本
-`lift_ledger` 在单文件 SQLite WAL 数据库中维护四张核心表：`rule_generations`（安全规则代次）、`weight_checkpoints`（含单调递增 `revision` 的精排权重快照）、`batch_receipts`（以 `batch_id` 与 `idempotency_key` 建唯一索引）、`shard_commits`（记录分片提交前后检查点指针）。当提交新批次时，通过单事务校验 `expected_revision` 与幂等键；执行 `retract_shard` 时，仅允许对已提交且未撤回的分片按记录的回滚检查点恢复状态，并追加撤回审计记录。
+`lift_ledger` 在单文件 SQLite WAL 数据库中维护核心表：`rule_generations`（安全规则代次）、`weight_checkpoints`（含单调递增 `revision` 的精排权重快照）、`batch_receipts`（以 `batch_id` 与 `idempotency_key` 建唯一索引）、`shard_commits`（记录分片提交前后检查点指针与 `retracted` 墓碑标志），以及三张支撑撤回重建的表：`batch_request_payloads`（每批完整可重放请求信封与业务内容指纹）、`retraction_requests`（pending/confirmed/cancelled 两阶段复核工单）、`rule_scale_profiles`（持久化缩放 profile，保证重启后可重放自定义代次）。当提交新批次时，通过单事务校验 `expected_revision` 与幂等键；同号异数据以 `IdempotencyConflictError` 拒收，原样重试命中指纹后直接返回原回执且不重复入账。
+
+撤回不做“回滚到分片 prior_revision 快照”（该做法会丢失同批正常站与后续批次贡献，并在接连撤回时把已撤数据经旧快照带回榜单），而是采用**墓碑 + 全量确定性重建**：`retract`/复核 `confirm` 在单事务内写入 `shard_commits.retracted=1` 并追加一份由 `pipeline` 从 revision-0 基线按提交顺序重放全部留存批次（逐批剔除墓碑 `(batch_id, station_id)` records）得到的新检查点；新榜在该事务提交与引擎切换的临界区结束时原子生效。进程重启或规则换版后，编排层按持久化信封与墓碑集重放对账，漂移时追加 `RECOVERY-REBUILD` 检查点，因此已撤记录在恢复/换版后仍不可入榜。复核工单 pending 期间不置墓碑、不换榜，班组仍可经 `/ropeway/board` 与 `/ropeway/board/query` 查询当前生效榜；确认后才执行上述重建发布。重建为每批一次的 O(N) 线性重放、流式按批处理，不改变热路径基准的用时与 tracemalloc 峰值。
 
 ## 4. 二期演进路线（Phase-2 Roadmap）
 

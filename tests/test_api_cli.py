@@ -88,7 +88,7 @@ class TestApiAndCli(unittest.TestCase):
     def test_ledger_query_and_shard_retraction_over_http(self):
         base_ts = 1765300000
         records = generate_synthetic_ropeway_records(count=8, base_ts=base_ts, seed=55)
-        self._request_json(
+        code_rank, _ = self._request_json(
             "POST",
             "/ropeway/liners/rank",
             {
@@ -101,6 +101,7 @@ class TestApiAndCli(unittest.TestCase):
                 "records": records,
             },
         )
+        self.assertEqual(code_rank, 200)
         code_l, ledger = self._request_json("GET", "/ropeway/ledger")
         self.assertEqual(code_l, 200)
         self.assertEqual(ledger["latest_checkpoint"]["revision"], 1)
@@ -113,7 +114,42 @@ class TestApiAndCli(unittest.TestCase):
         )
         self.assertEqual(code_ret, 200)
         self.assertTrue(ret["retracted"])
-        self.assertEqual(ret["restored_checkpoint"]["step_count"], 0)
+        # Rebuild keeps the same-batch sibling stations' contribution: one logical step remains.
+        self.assertEqual(ret["restored_checkpoint"]["step_count"], 1)
+        self.assertEqual(ret["restored_checkpoint"]["revision"], 2)
+        self.assertEqual(ret["effective"]["effective_revision"], 2)
+        self.assertEqual(ret["effective"]["timing"], "new_board_effective_at_retraction_commit")
+        self.assertIn(shard_id, ret["rebuild"]["excluded_shards"])
+
+        code_l2, ledger2 = self._request_json("GET", "/ropeway/ledger")
+        self.assertEqual(code_l2, 200)
+        self.assertEqual(ledger2["latest_checkpoint"]["revision"], 2)
+        retracted_rows = {s["shard_id"]: s for s in ledger2["recent_shards"]}
+        self.assertTrue(retracted_rows[shard_id]["retracted"])
+
+        # Consecutive withdrawal of another shard must accumulate tombstones instead of resurrecting
+        # the first retracted shard via an old checkpoint restore.
+        next_shard = next(
+            s["shard_id"] for s in ledger2["recent_shards"]
+            if s["batch_id"] == "HTTP-RET-01" and not s["retracted"]
+        )
+        code_ret2, ret2 = self._request_json(
+            "POST", "/ropeway/shards/retract",
+            {"shard_id": next_shard, "reason": "consecutive_recheck"},
+        )
+        self.assertEqual(code_ret2, 200, ret2)
+        self.assertEqual(ret2["restored_checkpoint"]["revision"], 3)
+        self.assertEqual(set(ret2["rebuild"]["excluded_shards"]), {shard_id, next_shard})
+
+        # Repeating the same withdrawal is rejected (409) and does not append another revision.
+        code_dup, dup = self._request_json(
+            "POST", "/ropeway/shards/retract",
+            {"shard_id": shard_id, "reason": "duplicate"},
+        )
+        self.assertEqual(code_dup, 409)
+        self.assertEqual(dup["error"], "shard_retraction_error")
+        code_l3, ledger3 = self._request_json("GET", "/ropeway/ledger")
+        self.assertEqual(ledger3["latest_checkpoint"]["revision"], 3)
 
     def test_register_and_activate_new_rule_generation_over_http(self):
         code, created = self._request_json(

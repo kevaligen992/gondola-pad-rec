@@ -71,6 +71,11 @@ def run_fault_replay() -> dict[str, Any]:
         first = pipeline.process_rank_batch(req)
         replayed = pipeline.process_rank_batch(req)
         retracted = pipeline.retract_station_shard(f"ST-VALLEY-01#{req.batch_id}", reason="late_ice_sensor_audit")
+        # Consecutive withdrawal must accumulate tombstones and rebuild from retained history,
+        # never restore a snapshot that contains the first retracted shard again.
+        second_retracted = pipeline.retract_station_shard(
+            f"ST-RIDGE-02#{req.batch_id}", reason="consecutive_recheck"
+        )
         rule_switch = pipeline.register_rule_generation("RG-2026.05", activate=True)
     finally:
         pipeline.close()
@@ -99,6 +104,10 @@ def run_fault_replay() -> dict[str, Any]:
             "idempotent_replay_hit": replayed["idempotent_replay"],
             "retracted_shard": retracted["shard_id"],
             "restored_step_count": retracted["restored_checkpoint"]["step_count"],
+            "rebuild_effective_revision": retracted["effective"]["effective_revision"],
+            "consecutive_retracted_shard": second_retracted["shard_id"],
+            "consecutive_revision": second_retracted["effective"]["effective_revision"],
+            "consecutive_excluded_shards": second_retracted["rebuild"]["excluded_shards"],
             "rule_switch_gen": rule_switch["rule_gen"],
             "rule_switch_revision": rule_switch["revision"],
         },
