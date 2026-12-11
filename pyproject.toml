@@ -1,0 +1,14 @@
+[build-system]
+requires = []
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gondola-pad-rec"
+version = "0.1.0"
+description = "Mountain gondola detachable grip anti-slip liner matching micro-batch reduction and numerical alignment"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+gondola-pad-rec = "gondola_pad_rec.cli:main"

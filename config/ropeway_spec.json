@@ -1,0 +1,31 @@
+{
+  "ropeway_line_id": "ALPINE-DETACH-09",
+  "default_rule_gen": "RG-2026.04",
+  "inspection_window_sec": 3600,
+  "canonical_microbatch_size": 8,
+  "missing_sentinels": [-999.0, -9999.0, 999999.0],
+  "feature_order": [
+    "slope_deg",
+    "icing_humidity_pct",
+    "cable_diameter_mm",
+    "clamp_force_kn",
+    "cabin_load_kg",
+    "crosswind_mps",
+    "sheave_temp_c",
+    "liner_shore_a"
+  ],
+  "scale_profiles": {
+    "RG-2026.04": {
+      "means": [22.5, 64.0, 48.0, 31.5, 620.0, 9.5, -4.2, 78.0],
+      "stds": [9.8, 21.0, 4.5, 6.2, 240.0, 6.8, 8.4, 6.5],
+      "dynamic_floor": 1e-12,
+      "extreme_threshold": 1e30
+    },
+    "RG-2026.05": {
+      "means": [24.0, 68.0, 50.0, 33.0, 640.0, 11.0, -6.0, 80.0],
+      "stds": [10.2, 19.5, 4.2, 5.8, 250.0, 7.2, 8.8, 6.0],
+      "dynamic_floor": 1e-12,
+      "extreme_threshold": 1e30
+    }
+  }
+}

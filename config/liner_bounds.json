@@ -1,0 +1,31 @@
+{
+  "physical_bounds": {
+    "slope_deg": [0.0, 48.0],
+    "icing_humidity_pct": [0.0, 100.0],
+    "cable_diameter_mm": [28.0, 68.0],
+    "clamp_force_kn": [12.0, 65.0],
+    "cabin_load_kg": [0.0, 1600.0],
+    "crosswind_mps": [0.0, 42.0],
+    "sheave_temp_c": [-40.0, 45.0],
+    "liner_shore_a": [55.0, 98.0]
+  },
+  "alpine_winter_long_tail": {
+    "min_slope_deg": 32.0,
+    "min_crosswind_mps": 18.0,
+    "max_sheave_temp_c": -10.0,
+    "min_icing_humidity_pct": 75.0,
+    "min_clamp_force_kn": 24.0
+  },
+  "sentinel_policy": {
+    "max_residual_z": 4.8,
+    "quarantine_trust_weight": 0.0,
+    "damped_trust_weight": 0.25,
+    "min_active_ratio_per_shard": 0.25
+  },
+  "scorer_defaults": {
+    "l2_lambda": 0.015,
+    "learning_rate": 0.04,
+    "max_grad_norm": 1.5,
+    "score_precision": 12
+  }
+}
